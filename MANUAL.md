@@ -47,6 +47,7 @@ It works on any numeric table.
 |------|---------|
 | `6d2.py` | The Streamlit app (run this one) |
 | `analysis_utils.py` | Correlation, VIF, permutation importance, standardised coefficients and partial dependence helpers. **Required by 6d2.** |
+| `plot_utils.py` | Combined correlation and parity plots. **Required by 6d2.** |
 | `data_utils.py` | File reading and numeric cleaning |
 | `metrics_utils.py` | Accuracy metrics |
 | `requirements.txt` | Python package list |
@@ -80,9 +81,11 @@ The app opens at `http://localhost:8501`. Press **Ctrl + C** in the terminal to 
 
 ### Deploying on Streamlit Community Cloud
 
-1. Put `6d2.py`, `analysis_utils.py`, `data_utils.py`, `metrics_utils.py` and `requirements.txt` in a GitHub repository.
+1. Put `6d2.py`, `analysis_utils.py`, `plot_utils.py`, `data_utils.py`, `metrics_utils.py` and `requirements.txt` in a GitHub repository.
 2. In Streamlit Cloud, choose the repository, branch and **main file `6d2.py`**.
 3. Under **Advanced settings**, choose **Python 3.12** if the default Python fails to install packages.
+
+To keep 6d1 available, create a second Streamlit app for this repository instead of changing the existing 6d1 app. Each app has its own URL and session data.
 
 First training can take a minute or more on the free tier because several models (CatBoost, the neural network, SHAP) are compute-heavy.
 
@@ -123,10 +126,14 @@ Trained models are cached, so switching tabs or dropdowns does not retrain them.
 
 ### 5.3 Feature Analysis tab (per target)
 
+The all-target overview first shows Pearson and Spearman heatmaps with one row per selected target. Detailed plots are grouped by analysis type, with each selected target shown in the corresponding section:
+
 1. **Correlation and association** — five methods plus an input-to-input heatmap and VIF table.
 2. **Feature importances** — consensus ranking, permutation importance per model, built-in tree importances, standardised coefficients.
 3. **SHAP values** — for a model you choose; bar, beeswarm, dependence and waterfall plots.
 4. **Partial dependence** — one curve per input.
+
+For the 6d1-style SHAP analysis, select **Best tree model (test R²)** and **Test set**. The 6d2 sample limits still apply.
 
 ### 5.4 Figures: thumbnails and full screen
 
@@ -143,7 +150,7 @@ Predictions are only trustworthy **inside the range of your training data**. See
 - **Metrics table** for each target: test and full-data versions of R², MAE, RMSE, MAPE, AAD and MAE as a percentage of the mean (see [Metrics](#8-technical-reference-metrics)).
 - **Fitted formulas** for Linear, Polynomial (degree 2) and Ridge regression, written in terms of your column names.
 - **Standardised coefficients** for Lasso and Elastic Net.
-- **Parity plots:** predicted versus true values, for the training+test data combined. Points on the red dashed diagonal are perfect predictions.
+- **Parity plots:** predicted versus true values for the test set and for training+test data combined. Training points are blue and test points are orange; points on the red dashed diagonal are perfect predictions.
 
 ---
 

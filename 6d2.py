@@ -38,6 +38,7 @@ from analysis_utils import (
 )
 from data_utils import excel_sheet_names, numeric_data_frame, read_tabular_data
 from metrics_utils import compute_regression_metrics
+from plot_utils import correlation_figure, parity_figure
 
 
 st.set_page_config(page_title="General Property Predictor 6d2", layout="wide")
@@ -231,28 +232,6 @@ def formula_markdown(model, target_name: str, model_name: str, feature_names):
     )
 
 
-def parity_figure(x_train, x_test, y_train, y_test, model, target_name):
-    x_full = pd.concat([x_train, x_test])
-    y_full = pd.concat([y_train, y_test])
-    figure, axes = plt.subplots(1, 2, figsize=(11, 4))
-    for axis, (x_values, y_values, subtitle) in zip(axes, [
-        (x_test, y_test, "Test data"),
-        (x_full, y_full, "Full dataset (train + test)"),
-    ]):
-        predictions = model.predict(x_values)
-        axis.scatter(y_values, predictions, alpha=0.7, edgecolor="k", s=30)
-        minimum = min(y_values.min(), predictions.min())
-        maximum = max(y_values.max(), predictions.max())
-        axis.plot([minimum, maximum], [minimum, maximum], "r--", lw=2)
-        axis.set_xlabel(f"True {target_name}")
-        axis.set_ylabel(f"Predicted {target_name}")
-        axis.set_title(subtitle)
-        axis.grid(True, alpha=0.3)
-    figure.suptitle(f"{target_name} — Parity Plots", fontsize=13)
-    figure.tight_layout()
-    return figure
-
-
 THUMBNAIL_WIDTH = 560
 
 
@@ -333,12 +312,12 @@ def analyse_target(file_bytes, file_name, sheet_name, feature_names, target_name
 
 @st.cache_resource(show_spinner=False)
 def explain_model(file_bytes, file_name, sheet_name, feature_names, target_names,
-                  target_name, model_name):
+                  target_name, model_name, explain_test_only):
     result = train_all(file_bytes, file_name, sheet_name, feature_names, target_names)[target_name]
     model = dict(result["models"])[model_name]
     features = list(feature_names)
     x_train = result["x_train"]
-    data = pd.concat([x_train, result["x_test"]])
+    data = result["x_test"] if explain_test_only else pd.concat([x_train, result["x_test"]])
     background = shap.sample(x_train, min(50, len(x_train)), random_state=42)
 
     if model_name in TREE_MODELS:
@@ -499,6 +478,29 @@ tab_names = ["Feature Analysis", "Model Comparison", "Predict"] + MODEL_NAMES
 tabs = st.tabs(tab_names)
 
 with tabs[0]:
+    st.header("All-target correlation overview")
+    st.caption(
+        "Each row is a target; Pearson measures linear association and "
+        "Spearman measures monotonic association."
+    )
+    figure = correlation_figure(training_data, feature_cols, target_names)
+    correlation_height = max(4.5, 0.6 * len(target_names) + 2)
+    render_zoomable_figure(
+        figure, "All targets correlation", "corr_all_targets",
+        preview_size=(9, correlation_height),
+        zoom_size=(15, correlation_height * 1.67),
+    )
+    plt.close(figure)
+
+    association_section = st.container()
+    association_section.subheader("1. Correlation and association")
+    importance_section = st.container()
+    importance_section.subheader("2. Feature Importances")
+    shap_section = st.container()
+    shap_section.subheader("3. SHAP values")
+    dependence_section = st.container()
+    dependence_section.subheader("4. Partial dependence")
+
     for target_name in target_names:
         result = target_results[target_name]
         models = result["models"]
@@ -506,300 +508,314 @@ with tabs[0]:
         x_test = result["x_test"]
         y_train = result["y_train"]
         y_test = result["y_test"]
-        full_frame = pd.concat([x_train, x_test])
-        full_frame[target_name] = pd.concat([
-            result["y_train"], result["y_test"]
-        ]).values
-
         analysis = analyse_target(
             file_bytes, file_name, sheet_name,
             tuple(feature_cols), tuple(target_names), target_name,
         )
 
-        st.header(f"Analysis: {target_name}")
-        st.subheader("1. Correlation and association (inputs → target)")
-        st.caption(
-            "Pearson: linear. Spearman and Kendall: monotonic (rank-based, "
-            "Kendall is more robust on small samples). Distance correlation: "
-            "any dependence, 0 = independent. Mutual information: any "
-            "dependence, in nats (unbounded)."
-        )
-        association = analysis["association"]
-        signed = association[["Pearson", "Spearman", "Kendall"]].T
-        unsigned = association[["Distance corr.", "Mutual info"]]
-        figure, (heat_axis, bar_axis) = plt.subplots(
-            1, 2, figsize=(max(11, 2.6 * len(feature_cols)), 3.2),
-            gridspec_kw={"width_ratios": [1.2, 1]},
-        )
-        image = heat_axis.imshow(
-            signed.values, cmap="RdBu", vmin=-1, vmax=1, aspect="auto"
-        )
-        heat_axis.set_xticks(range(len(feature_cols)))
-        heat_axis.set_xticklabels(feature_cols, rotation=30, ha="right")
-        heat_axis.set_yticks(range(len(signed.index)))
-        heat_axis.set_yticklabels(signed.index)
-        for row_index in range(signed.shape[0]):
-            for column_index in range(signed.shape[1]):
-                value = signed.values[row_index, column_index]
-                heat_axis.text(
-                    column_index, row_index, f"{value:.2f}",
-                    ha="center", va="center", fontsize=10,
-                    color="white" if abs(value) > 0.5 else "black",
-                )
-        heat_axis.set_title("Signed correlation")
-        figure.colorbar(image, ax=heat_axis, fraction=0.046)
-        unsigned.plot(kind="bar", ax=bar_axis)
-        bar_axis.set_title("Dependence strength")
-        bar_axis.grid(axis="y", alpha=0.3)
-        bar_axis.tick_params(axis="x", rotation=30)
-        figure.tight_layout()
-        render_zoomable_figure(
-            figure,
-            f"{target_name} correlation",
-            f"corr_{target_name}",
-            preview_size=(11, 4),
-            zoom_size=(17, 6),
-        )
-        plt.close(figure)
-        st.dataframe(association.round(4), use_container_width=True)
-
-        if len(feature_cols) > 1:
-            st.markdown("**Input-to-input correlation and multicollinearity**")
+        with association_section:
+            st.markdown(f"**{target_name}**")
             st.caption(
-                "Highly correlated inputs share credit in importance measures. "
-                "VIF above about 5–10 signals strong multicollinearity."
+                "Pearson: linear. Spearman and Kendall: monotonic (rank-based, "
+                "Kendall is more robust on small samples). Distance correlation: "
+                "any dependence, 0 = independent. Mutual information: any "
+                "dependence, in nats (unbounded)."
             )
-            feature_corr = analysis["feature_corr"]
-            figure, axis = plt.subplots(
-                figsize=(max(5, 0.9 * len(feature_cols) + 3), max(4, 0.8 * len(feature_cols) + 2))
+            association = analysis["association"]
+            signed = association[["Pearson", "Spearman", "Kendall"]].T
+            unsigned = association[["Distance corr.", "Mutual info"]]
+            figure, (heat_axis, bar_axis) = plt.subplots(
+                1, 2, figsize=(max(11, 2.6 * len(feature_cols)), 3.2),
+                gridspec_kw={"width_ratios": [1.2, 1]},
             )
-            image = axis.imshow(feature_corr.values, cmap="RdBu", vmin=-1, vmax=1)
-            axis.set_xticks(range(len(feature_cols)))
-            axis.set_xticklabels(feature_cols, rotation=45, ha="right")
-            axis.set_yticks(range(len(feature_cols)))
-            axis.set_yticklabels(feature_cols)
-            for row_index in range(len(feature_cols)):
-                for column_index in range(len(feature_cols)):
-                    value = feature_corr.values[row_index, column_index]
-                    axis.text(
+            image = heat_axis.imshow(
+                signed.values, cmap="RdBu", vmin=-1, vmax=1, aspect="auto"
+            )
+            heat_axis.set_xticks(range(len(feature_cols)))
+            heat_axis.set_xticklabels(feature_cols, rotation=30, ha="right")
+            heat_axis.set_yticks(range(len(signed.index)))
+            heat_axis.set_yticklabels(signed.index)
+            for row_index in range(signed.shape[0]):
+                for column_index in range(signed.shape[1]):
+                    value = signed.values[row_index, column_index]
+                    heat_axis.text(
                         column_index, row_index, f"{value:.2f}",
-                        ha="center", va="center", fontsize=9,
+                        ha="center", va="center", fontsize=10,
                         color="white" if abs(value) > 0.5 else "black",
                     )
-            figure.colorbar(image, ax=axis, fraction=0.046)
+            heat_axis.set_title("Signed correlation")
+            figure.colorbar(image, ax=heat_axis, fraction=0.046)
+            unsigned.plot(kind="bar", ax=bar_axis)
+            bar_axis.set_title("Dependence strength")
+            bar_axis.grid(axis="y", alpha=0.3)
+            bar_axis.tick_params(axis="x", rotation=30)
             figure.tight_layout()
             render_zoomable_figure(
                 figure,
-                f"{target_name} input correlation",
-                f"featcorr_{target_name}",
-                preview_size=(6, 5),
-                zoom_size=(10, 8),
+                f"{target_name} correlation",
+                f"corr_{target_name}",
+                preview_size=(11, 4),
+                zoom_size=(17, 6),
             )
             plt.close(figure)
-            st.dataframe(
-                analysis["vif"].round(3).to_frame("VIF"), use_container_width=True
+            st.dataframe(association.round(4), use_container_width=True)
+
+            if len(feature_cols) > 1:
+                st.markdown("**Input-to-input correlation and multicollinearity**")
+                st.caption(
+                    "Highly correlated inputs share credit in importance measures. "
+                    "VIF above about 5–10 signals strong multicollinearity."
+                )
+                feature_corr = analysis["feature_corr"]
+                figure, axis = plt.subplots(
+                    figsize=(max(5, 0.9 * len(feature_cols) + 3), max(4, 0.8 * len(feature_cols) + 2))
+                )
+                image = axis.imshow(feature_corr.values, cmap="RdBu", vmin=-1, vmax=1)
+                axis.set_xticks(range(len(feature_cols)))
+                axis.set_xticklabels(feature_cols, rotation=45, ha="right")
+                axis.set_yticks(range(len(feature_cols)))
+                axis.set_yticklabels(feature_cols)
+                for row_index in range(len(feature_cols)):
+                    for column_index in range(len(feature_cols)):
+                        value = feature_corr.values[row_index, column_index]
+                        axis.text(
+                            column_index, row_index, f"{value:.2f}",
+                            ha="center", va="center", fontsize=9,
+                            color="white" if abs(value) > 0.5 else "black",
+                        )
+                figure.colorbar(image, ax=axis, fraction=0.046)
+                figure.tight_layout()
+                render_zoomable_figure(
+                    figure,
+                    f"{target_name} input correlation",
+                    f"featcorr_{target_name}",
+                    preview_size=(6, 5),
+                    zoom_size=(10, 8),
+                )
+                plt.close(figure)
+                st.dataframe(
+                    analysis["vif"].round(3).to_frame("VIF"), use_container_width=True
+                )
+            plt.close("all")
+
+        with importance_section:
+            st.markdown(f"**{target_name}**")
+            permutation = analysis["permutation"]
+            positive = permutation.clip(lower=0)
+            totals = positive.sum(axis=0).replace(0, np.nan)
+            consensus = (positive / totals).mean(axis=1).sort_values(ascending=False)
+
+            st.markdown("**2a. Consensus importance (all models)**")
+            st.caption(
+                "Permutation importance is the drop in test R² when one input is "
+                "shuffled. Each model's scores are normalised to sum to 1 and "
+                "averaged across all models. Test sets are small, so treat "
+                "differences between close features as noise."
             )
-        plt.close("all")
-
-        st.subheader("2. Feature Importances")
-        permutation = analysis["permutation"]
-        positive = permutation.clip(lower=0)
-        totals = positive.sum(axis=0).replace(0, np.nan)
-        consensus = (positive / totals).mean(axis=1).sort_values(ascending=False)
-
-        st.markdown("**2a. Consensus importance (all models)**")
-        st.caption(
-            "Permutation importance is the drop in test R² when one input is "
-            "shuffled. Each model's scores are normalised to sum to 1 and "
-            "averaged across all models. Test sets are small, so treat "
-            "differences between close features as noise."
-        )
-        figure, axis = plt.subplots(figsize=(max(7, 1.8 * len(feature_cols)), 3.8))
-        consensus.plot(kind="bar", ax=axis, color="#2a9df4")
-        axis.set_ylabel("Mean normalised importance")
-        axis.grid(axis="y", alpha=0.3)
-        figure.tight_layout()
-        render_zoomable_figure(
-            figure, f"{target_name} consensus importance",
-            f"consensus_{target_name}", preview_size=(9, 4.5), zoom_size=(15, 7.5),
-        )
-        plt.close(figure)
-
-        st.markdown("**2b. Permutation importance by model**")
-        figure, axis = plt.subplots(
-            figsize=(max(7, 1.4 * len(feature_cols) + 3), 0.45 * len(MODEL_NAMES) + 2)
-        )
-        image = axis.imshow(permutation.T.values, cmap="viridis", aspect="auto")
-        axis.set_xticks(range(len(feature_cols)))
-        axis.set_xticklabels(feature_cols, rotation=30, ha="right")
-        axis.set_yticks(range(len(permutation.columns)))
-        axis.set_yticklabels(permutation.columns)
-        top = np.nanmax(permutation.values) or 1.0
-        for row_index in range(permutation.shape[1]):
-            for column_index in range(permutation.shape[0]):
-                value = permutation.values[column_index, row_index]
-                axis.text(
-                    column_index, row_index, f"{value:.2f}",
-                    ha="center", va="center", fontsize=8,
-                    color="black" if value > 0.6 * top else "white",
-                )
-        figure.colorbar(image, ax=axis, fraction=0.046, label="R² drop")
-        figure.tight_layout()
-        render_zoomable_figure(
-            figure, f"{target_name} permutation importance",
-            f"permutation_{target_name}", preview_size=(9, 6), zoom_size=(15, 9),
-        )
-        plt.close(figure)
-
-        st.markdown("**2c. Built-in tree importances**")
-        importance_rows = []
-        for model_name, model in models:
-            if model_name in TREE_MODELS:
-                importance_rows.append(
-                    pd.Series(
-                        model.feature_importances_,
-                        index=feature_cols,
-                        name=model_name,
-                    )
-                )
-        importance_frame = pd.DataFrame(importance_rows)
-        figure, axis = plt.subplots(
-            figsize=(max(8, 2.5 * len(feature_cols)), 4)
-        )
-        importance_frame.T.plot(kind="bar", ax=axis)
-        axis.set_ylabel("Feature Importance")
-        axis.set_title(f"Tree-model feature importances — {target_name}")
-        axis.grid(axis="y", alpha=0.3)
-        figure.tight_layout()
-        render_zoomable_figure(
-            figure,
-            f"{target_name} importances",
-            f"importance_{target_name}",
-            preview_size=(9, 4.5),
-            zoom_size=(15, 7.5),
-        )
-        plt.close(figure)
-
-        st.markdown("**2d. Standardised coefficients (linear-type models)**")
-        st.caption(
-            "Change in the target, in target standard deviations, per one "
-            "standard deviation increase of the input."
-        )
-        effects = {}
-        for model_name, model in models:
-            if model_name in LINEAR_MODELS or model_name in {"Lasso Regression", "Elastic Net"}:
-                series = standardized_effects(model, feature_cols, x_train, y_train)
-                if series is not None:
-                    effects[model_name] = series
-        if effects:
-            figure, axis = plt.subplots(figsize=(max(8, 2.5 * len(feature_cols)), 4))
-            pd.DataFrame(effects).plot(kind="bar", ax=axis)
-            axis.axhline(0, color="black", lw=0.8)
-            axis.set_ylabel("Standardised coefficient")
+            figure, axis = plt.subplots(figsize=(max(7, 1.8 * len(feature_cols)), 3.8))
+            consensus.plot(kind="bar", ax=axis, color="#2a9df4")
+            axis.set_ylabel("Mean normalised importance")
             axis.grid(axis="y", alpha=0.3)
             figure.tight_layout()
             render_zoomable_figure(
-                figure, f"{target_name} standardised coefficients",
-                f"stdcoef_{target_name}", preview_size=(9, 4.5), zoom_size=(15, 7.5),
+                figure, f"{target_name} consensus importance",
+                f"consensus_{target_name}", preview_size=(9, 4.5), zoom_size=(15, 7.5),
             )
             plt.close(figure)
+
+            st.markdown("**2b. Permutation importance by model**")
+            figure, axis = plt.subplots(
+                figsize=(max(7, 1.4 * len(feature_cols) + 3), 0.45 * len(MODEL_NAMES) + 2)
+            )
+            image = axis.imshow(permutation.T.values, cmap="viridis", aspect="auto")
+            axis.set_xticks(range(len(feature_cols)))
+            axis.set_xticklabels(feature_cols, rotation=30, ha="right")
+            axis.set_yticks(range(len(permutation.columns)))
+            axis.set_yticklabels(permutation.columns)
+            top = np.nanmax(permutation.values) or 1.0
+            for row_index in range(permutation.shape[1]):
+                for column_index in range(permutation.shape[0]):
+                    value = permutation.values[column_index, row_index]
+                    axis.text(
+                        column_index, row_index, f"{value:.2f}",
+                        ha="center", va="center", fontsize=8,
+                        color="black" if value > 0.6 * top else "white",
+                    )
+            figure.colorbar(image, ax=axis, fraction=0.046, label="R² drop")
+            figure.tight_layout()
+            render_zoomable_figure(
+                figure, f"{target_name} permutation importance",
+                f"permutation_{target_name}", preview_size=(9, 6), zoom_size=(15, 9),
+            )
+            plt.close(figure)
+
+            st.markdown("**2c. Built-in tree importances**")
+            importance_rows = []
+            for model_name, model in models:
+                if model_name in TREE_MODELS:
+                    importance_rows.append(
+                        pd.Series(
+                            model.feature_importances_,
+                            index=feature_cols,
+                            name=model_name,
+                        )
+                    )
+            importance_frame = pd.DataFrame(importance_rows)
+            figure, axis = plt.subplots(
+                figsize=(max(8, 2.5 * len(feature_cols)), 4)
+            )
+            importance_frame.T.plot(kind="bar", ax=axis)
+            axis.set_ylabel("Feature Importance")
+            axis.set_title(f"Tree-model feature importances — {target_name}")
+            axis.grid(axis="y", alpha=0.3)
+            figure.tight_layout()
+            render_zoomable_figure(
+                figure,
+                f"{target_name} importances",
+                f"importance_{target_name}",
+                preview_size=(9, 4.5),
+                zoom_size=(15, 7.5),
+            )
+            plt.close(figure)
+
+            st.markdown("**2d. Standardised coefficients (linear-type models)**")
             st.caption(
-                "Lasso and Elastic Net set unhelpful inputs exactly to zero."
+                "Change in the target, in target standard deviations, per one "
+                "standard deviation increase of the input."
             )
+            effects = {}
+            for model_name, model in models:
+                if model_name in LINEAR_MODELS or model_name in {"Lasso Regression", "Elastic Net"}:
+                    series = standardized_effects(model, feature_cols, x_train, y_train)
+                    if series is not None:
+                        effects[model_name] = series
+            if effects:
+                figure, axis = plt.subplots(figsize=(max(8, 2.5 * len(feature_cols)), 4))
+                pd.DataFrame(effects).plot(kind="bar", ax=axis)
+                axis.axhline(0, color="black", lw=0.8)
+                axis.set_ylabel("Standardised coefficient")
+                axis.grid(axis="y", alpha=0.3)
+                figure.tight_layout()
+                render_zoomable_figure(
+                    figure, f"{target_name} standardised coefficients",
+                    f"stdcoef_{target_name}", preview_size=(9, 4.5), zoom_size=(15, 7.5),
+                )
+                plt.close(figure)
+                st.caption(
+                    "Lasso and Elastic Net set unhelpful inputs exactly to zero."
+                )
 
-        test_scores = {}
-        for model_name, model in models:
-            score = compute_regression_metrics(y_test, model.predict(x_test))["r2"]
-            test_scores[model_name] = score if np.isfinite(score) else -math.inf
-        best_name = max(test_scores, key=test_scores.get)
-        explain_name = st.selectbox(
-            f"Model to explain for {target_name} (SHAP and partial dependence)",
-            MODEL_NAMES,
-            index=MODEL_NAMES.index(best_name),
-            key=f"explain_model_{target_name}",
-        )
-        st.caption(f"Default is the best model by test R²: {best_name}")
-
-        st.subheader(f"3. SHAP values — {explain_name}")
-        with st.spinner("Computing SHAP values…"):
-            explanation, shap_method = explain_model(
-                file_bytes, file_name, sheet_name,
-                tuple(feature_cols), tuple(target_names), target_name, explain_name,
+        with shap_section:
+            st.markdown(f"**{target_name}**")
+            test_scores = {}
+            for model_name, model in models:
+                score = compute_regression_metrics(y_test, model.predict(x_test))["r2"]
+                test_scores[model_name] = score if np.isfinite(score) else -math.inf
+            best_name = max(test_scores, key=test_scores.get)
+            best_tree = max(
+                (name for name in MODEL_NAMES if name in TREE_MODELS),
+                key=test_scores.get,
             )
-        st.caption(f"{shap_method}; {len(explanation.values)} rows explained.")
-        mean_abs = pd.Series(
-            np.abs(explanation.values).mean(axis=0), index=feature_cols
-        ).sort_values(ascending=False)
-
-        shap.plots.bar(explanation, show=False)
-        render_zoomable_figure(
-            plt.gcf(), f"{target_name} SHAP bar",
-            f"shap_{target_name}_bar", preview_size=(9, 4.8), zoom_size=(15, 8),
-        )
-        plt.close("all")
-        shap.plots.beeswarm(explanation, show=False)
-        render_zoomable_figure(
-            plt.gcf(), f"{target_name} SHAP beeswarm",
-            f"shap_{target_name}_dot", preview_size=(9, 4.8), zoom_size=(15, 8),
-        )
-        plt.close("all")
-
-        dependence_feature = st.selectbox(
-            "SHAP dependence feature", list(mean_abs.index),
-            key=f"shap_dep_{target_name}",
-        )
-        shap.plots.scatter(
-            explanation[:, dependence_feature], color=explanation, show=False
-        )
-        render_zoomable_figure(
-            plt.gcf(), f"{target_name} SHAP dependence",
-            f"shap_{target_name}_dependence", preview_size=(8, 4.8), zoom_size=(14, 8),
-        )
-        plt.close("all")
-
-        row_number = st.number_input(
-            "Explain a single row (waterfall)", min_value=0,
-            max_value=len(explanation.values) - 1, value=0, step=1,
-            key=f"shap_row_{target_name}",
-        )
-        shap.plots.waterfall(explanation[int(row_number)], show=False)
-        render_zoomable_figure(
-            plt.gcf(), f"{target_name} SHAP waterfall",
-            f"shap_{target_name}_waterfall", preview_size=(9, 4.8), zoom_size=(15, 8),
-        )
-        plt.close("all")
-
-        st.subheader(f"4. Partial dependence — {explain_name}")
-        st.caption(
-            "Average predicted value while one input sweeps its observed "
-            "range and the others keep their observed values."
-        )
-        explained_model = dict(models)[explain_name]
-        columns_count = min(len(feature_cols), 3)
-        rows_count = math.ceil(len(feature_cols) / columns_count)
-        figure, axes = plt.subplots(
-            rows_count, columns_count,
-            figsize=(4.2 * columns_count, 3.2 * rows_count), squeeze=False,
-        )
-        pd_frame = pd.concat([x_train, x_test])
-        for index, feature_name in enumerate(feature_cols):
-            axis = axes[index // columns_count][index % columns_count]
-            grid, curve = partial_dependence_curve(
-                explained_model, pd_frame, feature_name
+            chosen_model = st.selectbox(
+                f"Model to explain for {target_name} (SHAP and partial dependence)",
+                MODEL_NAMES + ["Best tree model (test R²)"],
+                index=MODEL_NAMES.index(best_name),
+                key=f"explain_model_{target_name}",
             )
-            axis.plot(grid, curve, marker="o", ms=3)
-            axis.set_xlabel(feature_name)
-            axis.set_ylabel(f"Mean {target_name}")
-            axis.grid(alpha=0.3)
-        for index in range(len(feature_cols), rows_count * columns_count):
-            axes[index // columns_count][index % columns_count].axis("off")
-        figure.tight_layout()
-        render_zoomable_figure(
-            figure, f"{target_name} partial dependence",
-            f"pdp_{target_name}", preview_size=(9, 3.2 * rows_count / 1.2),
-            zoom_size=(15, 5.5 * rows_count / 1.2),
-        )
-        plt.close(figure)
+            explain_name = (
+                best_tree if chosen_model == "Best tree model (test R²)"
+                else chosen_model
+            )
+            st.caption(f"Default is the best model by test R²: {best_name}")
+
+            st.markdown(f"**SHAP values — {explain_name}**")
+            shap_rows = st.selectbox(
+                f"Rows to explain for {target_name}",
+                ["Full dataset", "Test set"],
+                key=f"shap_rows_{target_name}",
+            )
+            with st.spinner("Computing SHAP values…"):
+                explanation, shap_method = explain_model(
+                    file_bytes, file_name, sheet_name,
+                    tuple(feature_cols), tuple(target_names), target_name, explain_name,
+                    shap_rows == "Test set",
+                )
+            st.caption(f"{shap_method}; {len(explanation.values)} rows explained.")
+            mean_abs = pd.Series(
+                np.abs(explanation.values).mean(axis=0), index=feature_cols
+            ).sort_values(ascending=False)
+
+            shap.plots.bar(explanation, show=False)
+            render_zoomable_figure(
+                plt.gcf(), f"{target_name} SHAP bar",
+                f"shap_{target_name}_bar", preview_size=(9, 4.8), zoom_size=(15, 8),
+            )
+            plt.close("all")
+            shap.plots.beeswarm(explanation, show=False)
+            render_zoomable_figure(
+                plt.gcf(), f"{target_name} SHAP beeswarm",
+                f"shap_{target_name}_dot", preview_size=(9, 4.8), zoom_size=(15, 8),
+            )
+            plt.close("all")
+
+            dependence_feature = st.selectbox(
+                "SHAP dependence feature", list(mean_abs.index),
+                key=f"shap_dep_{target_name}",
+            )
+            shap.plots.scatter(
+                explanation[:, dependence_feature], color=explanation, show=False
+            )
+            render_zoomable_figure(
+                plt.gcf(), f"{target_name} SHAP dependence",
+                f"shap_{target_name}_dependence", preview_size=(8, 4.8), zoom_size=(14, 8),
+            )
+            plt.close("all")
+
+            row_number = st.number_input(
+                "Explain a single row (waterfall)", min_value=0,
+                max_value=len(explanation.values) - 1, value=0, step=1,
+                key=f"shap_row_{target_name}",
+            )
+            shap.plots.waterfall(explanation[int(row_number)], show=False)
+            render_zoomable_figure(
+                plt.gcf(), f"{target_name} SHAP waterfall",
+                f"shap_{target_name}_waterfall", preview_size=(9, 4.8), zoom_size=(15, 8),
+            )
+            plt.close("all")
+
+        with dependence_section:
+            st.markdown(f"**{target_name}**")
+            st.caption(f"Model: {explain_name}")
+            st.caption(
+                "Average predicted value while one input sweeps its observed "
+                "range and the others keep their observed values."
+            )
+            explained_model = dict(models)[explain_name]
+            columns_count = min(len(feature_cols), 3)
+            rows_count = math.ceil(len(feature_cols) / columns_count)
+            figure, axes = plt.subplots(
+                rows_count, columns_count,
+                figsize=(4.2 * columns_count, 3.2 * rows_count), squeeze=False,
+            )
+            pd_frame = pd.concat([x_train, x_test])
+            for index, feature_name in enumerate(feature_cols):
+                axis = axes[index // columns_count][index % columns_count]
+                grid, curve = partial_dependence_curve(
+                    explained_model, pd_frame, feature_name
+                )
+                axis.plot(grid, curve, marker="o", ms=3)
+                axis.set_xlabel(feature_name)
+                axis.set_ylabel(f"Mean {target_name}")
+                axis.grid(alpha=0.3)
+            for index in range(len(feature_cols), rows_count * columns_count):
+                axes[index // columns_count][index % columns_count].axis("off")
+            figure.tight_layout()
+            render_zoomable_figure(
+                figure, f"{target_name} partial dependence",
+                f"pdp_{target_name}", preview_size=(9, 3.2 * rows_count / 1.2),
+                zoom_size=(15, 5.5 * rows_count / 1.2),
+            )
+            plt.close(figure)
 
 with tabs[1]:
     st.subheader("Model comparison — held-out test set (80/20 split)")
