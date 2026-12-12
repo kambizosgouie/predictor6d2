@@ -46,6 +46,7 @@ It works on any numeric table.
 | File | Purpose |
 |------|---------|
 | `6d2.py` | The Streamlit app (run this one) |
+| `model_guide_utils.py` | Per-model explanations, configured settings and conceptual workflow diagrams |
 | `analysis_utils.py` | Correlation, VIF, permutation importance, standardised coefficients and partial dependence helpers. **Required by 6d2.** |
 | `plot_utils.py` | Combined correlation and parity plots. **Required by 6d2.** |
 | `data_utils.py` | File reading and numeric cleaning |
@@ -81,7 +82,7 @@ The app opens at `http://localhost:8501`. Press **Ctrl + C** in the terminal to 
 
 ### Deploying on Streamlit Community Cloud
 
-1. Put `6d2.py`, `analysis_utils.py`, `plot_utils.py`, `data_utils.py`, `metrics_utils.py` and `requirements.txt` in a GitHub repository.
+1. Put `6d2.py`, `model_guide_utils.py`, `analysis_utils.py`, `plot_utils.py`, `data_utils.py`, `metrics_utils.py` and `requirements.txt` in a GitHub repository.
 2. In Streamlit Cloud, choose the repository, branch and **main file `6d2.py`**.
 3. Under **Advanced settings**, choose **Python 3.12** if the default Python fails to install packages.
 
@@ -151,6 +152,7 @@ Predictions are only trustworthy **inside the range of your training data**. See
 - **Fitted formulas** for Linear, Polynomial (degree 2) and Ridge regression, written in terms of your column names.
 - **Standardised coefficients** for Lasso and Elastic Net.
 - **Parity plots:** predicted versus true values for the test set and for training+test data combined. Training points are blue and test points are orange; points on the red dashed diagonal are perfect predictions.
+- An expandable **How this model works** guide with configured settings and actual fitting results for each target: for example, neural-network epochs and loss, boosting stages, tree depth, regression rank, selected coefficients or SVR support vectors. Direct-fit models identify that epoch counts do not apply. Its workflow diagram is illustrative, not a visualization of the fitted model's internal structure.
 
 ---
 
@@ -494,6 +496,7 @@ What this illustrates:
 | Problem | Solution |
 |---------|----------|
 | `ModuleNotFoundError: analysis_utils` | Make sure `analysis_utils.py` is in the same folder as `6d2.py` (and in the repository when deploying) |
+| `ModuleNotFoundError: model_guide_utils` | Make sure `model_guide_utils.py` is in the same folder as `6d2.py` (and in the repository when deploying) |
 | `ModuleNotFoundError` for another package on Streamlit Cloud | Check `requirements.txt` is committed; set Python to 3.12 in Advanced settings and reboot the app |
 | **Train Models** is greyed out | Select at least one input and one target, make sure no column is in both lists, and ensure there are at least 10 complete rows |
 | "The selected sheet needs at least two numeric columns" | The file has fewer than two numeric columns; check that numbers are not stored as text (for example with thousands separators or units) |

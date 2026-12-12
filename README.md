@@ -147,7 +147,9 @@ specific settings.
 ## 6. Compare predictions and errors
 
 Open **Model Comparison** to see a table and chart of test results for each
-target. In an individual model tab, compare its test and all-data metrics.
+target. In an individual model tab, compare its test and all-data metrics,
+then expand **How this model works** for configured settings, actual fitting
+statistics by target, and a conceptual flow diagram.
 
 | Metric | What it tells you |
 |---|---|
@@ -252,6 +254,8 @@ independent measurements.
 ## 9. Project files and further reading
 
 - [6d2.py](6d2.py): Streamlit interface, model setup and workflow.
+- [model_guide_utils.py](model_guide_utils.py): per-model explanations,
+  configured settings, fitted training statistics and conceptual flow diagrams.
 - [analysis_utils.py](analysis_utils.py): association, importance and
   partial-dependence calculations.
 - [plot_utils.py](plot_utils.py): combined correlation and parity plots.

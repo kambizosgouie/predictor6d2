@@ -38,6 +38,7 @@ from analysis_utils import (
 )
 from data_utils import excel_sheet_names, numeric_data_frame, read_tabular_data
 from metrics_utils import compute_regression_metrics
+from model_guide_utils import build_model_guide, model_flow_figure
 from plot_utils import correlation_figure, parity_figure
 
 
@@ -959,3 +960,55 @@ for tab, model_name in zip(tabs[3:], MODEL_NAMES):
                 zoom_size=(15, 8),
             )
             plt.close(figure)
+
+        target_guides = {}
+        training_rows = []
+        for target_name in target_names:
+            result = target_results[target_name]
+            model = dict(result["models"])[model_name]
+            target_guide = build_model_guide(
+                model_name,
+                model,
+                len(feature_cols),
+                training_row_count=len(result["x_train"]),
+            )
+            target_guides[target_name] = target_guide
+            training_rows.append({
+                "Target": target_name,
+                **dict(target_guide.training),
+            })
+        guide = target_guides[target_names[0]]
+        with st.expander("How this model works", expanded=False):
+            st.markdown(guide.description)
+            st.caption(guide.caution)
+            st.markdown("**Configured settings**")
+            st.dataframe(
+                pd.DataFrame(guide.settings, columns=["Setting", "Configured value"]),
+                hide_index=True,
+                use_container_width=True,
+            )
+            st.markdown("**Training outcomes by target**")
+            st.dataframe(
+                pd.DataFrame(training_rows),
+                hide_index=True,
+                use_container_width=True,
+            )
+            st.caption(
+                "Iteration counts are solver-specific; direct-fit models do not use training epochs."
+            )
+            if st.checkbox(
+                "Show conceptual flow diagram",
+                key=f"show_model_flow_{model_name}",
+            ):
+                st.caption(
+                    "Conceptual workflow only; this does not depict the fitted model's internal structure."
+                )
+                figure = model_flow_figure(guide)
+                render_zoomable_figure(
+                    figure,
+                    f"{model_name} workflow",
+                    f"model_flow_{model_name}",
+                    preview_size=(12, 2.4),
+                    zoom_size=(16, 3.2),
+                )
+                plt.close(figure)
